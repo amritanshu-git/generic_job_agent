@@ -12,9 +12,10 @@ from agent_applicator import run_applicator_queue
 load_dotenv()
 
 if __name__ == "__main__":
+    import config as _cfg
     print("=== Applicator Bot ===")
-    run_once = os.getenv("APPLY_RUN_ONCE", "").strip().lower() in ("1", "true", "yes")
-    interval_sec = max(60, int(os.getenv("APPLY_POLL_INTERVAL_SEC", "300")))  # default 5 min, minimum 1 min
+    run_once = _cfg.APPLY_RUN_ONCE
+    interval_sec = _cfg.APPLY_POLL_INTERVAL_SEC
 
     if run_once:
         print("Checking for queued jobs (Ready to Apply)...")

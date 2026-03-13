@@ -6,6 +6,7 @@ import os
 import re
 import tempfile
 import database as db
+import config
 from openai import OpenAI
 from components.pdf_utils import generate_pdf_from_markdown
 
@@ -22,17 +23,17 @@ def _sanitize_filename_part(s: str, max_len: int = 50) -> str:
 def tailored_resume_path(job_id: int, profile_id: int, kind: str, _profile_data=None, _applicant_data=None) -> str:
     """Path for tailored (kind='tailored') or enhanced (kind='enhanced') resume PDF."""
     if not profile_id:
-        return f"data/resumes/{job_id}_tailored.pdf" if kind == "tailored" else f"data/resumes/{job_id}_enhanced.pdf"
+        return os.path.join(config.RESUMES_DIR, f"{job_id}_tailored.pdf" if kind == "tailored" else f"{job_id}_enhanced.pdf")
     profile = _profile_data if _profile_data is not None else db.get_profile_by_id(profile_id)
     if not profile:
-        return f"data/resumes/{job_id}_tailored.pdf" if kind == "tailored" else f"data/resumes/{job_id}_enhanced.pdf"
+        return os.path.join(config.RESUMES_DIR, f"{job_id}_tailored.pdf" if kind == "tailored" else f"{job_id}_enhanced.pdf")
     applicant_id, profile_name = profile[0], (profile[1] or "Profile")
     applicant = _applicant_data if _applicant_data is not None else (db.get_applicant_by_id(applicant_id) if applicant_id else None)
     first = _sanitize_filename_part(applicant[0] if applicant else "User")
     last = _sanitize_filename_part(applicant[1] if applicant else "")
     profile_safe = _sanitize_filename_part(profile_name)
     suffix = "T" if kind == "tailored" else "TE"
-    return f"data/resumes/{first}_{last}_{profile_safe}_{suffix}_{job_id}.pdf"
+    return os.path.join(config.RESUMES_DIR, f"{first}_{last}_{profile_safe}_{suffix}_{job_id}.pdf")
 
 
 def clean_llm_markdown(text: str) -> str:
@@ -52,7 +53,7 @@ def compute_resume_match_pct(job_description: str, resume_text: str) -> float:
         return 0.0
     try:
         client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-        model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+        model = config.OPENAI_MODEL
         prompt = f"""Rate how well this resume matches this job description. Reply with ONLY a single number from 0 to 100 (no explanation).
 Job description (excerpt):
 {str(job_description)[:2500]}
@@ -77,12 +78,12 @@ def generate_tailored_and_enhanced(job_id: int, profile_id: int, base_resume: st
     if not (base_resume and job_desc and len(base_resume.strip()) >= 50):
         return
     openai_key = os.getenv("OPENAI_API_KEY")
-    openai_model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+    openai_model = config.OPENAI_MODEL
     if not openai_key:
         print(f"Tailor: skipping job {job_id} (OPENAI_API_KEY not set)")
         return
     client = OpenAI(api_key=openai_key)
-    job_desc_trim = job_desc[:2000]
+    job_desc_trim = job_desc[:config.JOB_DESC_TRIM_LEN]
     # Compute and store original resume match % (once tailor run starts)
     try:
         pct_orig = compute_resume_match_pct(job_desc_trim, base_resume)
@@ -107,7 +108,7 @@ Base Resume:
         db.update_job_resume_match_pct(job_id, float(pct_t), "tailored")
     except Exception:
         pass
-    os.makedirs("data/resumes", exist_ok=True)
+    os.makedirs(config.RESUMES_DIR, exist_ok=True)
     fd_t, tmp_md_t = tempfile.mkstemp(suffix=".md")
     try:
         with os.fdopen(fd_t, "w", encoding="utf-8") as tf:
@@ -140,7 +141,7 @@ Base Resume:
 
 
 def _cover_letter_path(job_id: int) -> str:
-    return f"data/cover_letters/{job_id}.pdf"
+    return os.path.join(config.COVER_LETTERS_DIR, f"{job_id}.pdf")
 
 
 def generate_cover_letter(job_id: int, profile_id: int, job_desc: str, job_title: str, company: str, base_resume: str) -> None:
@@ -148,7 +149,7 @@ def generate_cover_letter(job_id: int, profile_id: int, job_desc: str, job_title
     if not (job_desc and job_title and company):
         return
     openai_key = os.getenv("OPENAI_API_KEY")
-    openai_model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+    openai_model = config.OPENAI_MODEL
     if not openai_key:
         return
     profile_data = db.get_profile_by_id(profile_id)
@@ -182,7 +183,7 @@ Return ONLY the cover letter markdown, no explanation."""
         return
     if not letter_md.strip():
         return
-    os.makedirs("data/cover_letters", exist_ok=True)
+    os.makedirs(config.COVER_LETTERS_DIR, exist_ok=True)
     out_path = _cover_letter_path(job_id)
     try:
         generate_pdf_from_markdown(letter_md, out_path)

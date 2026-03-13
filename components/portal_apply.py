@@ -2,6 +2,7 @@ import streamlit as st
 import subprocess
 import sys
 import os
+import config
 
 def render():
     head_col, refresh_col = st.columns([10, 1])
@@ -60,7 +61,7 @@ def render():
                 )
             else:
                 subprocess.Popen([sys.executable, run_dice_path], cwd=script_dir, env=env)
-            search_browser = "Chrome" if os.getenv("DICE_SEARCH_CDP_URL") else "Edge"
+            search_browser = "Chrome" if config.DICE_SEARCH_CDP_URL else "Edge"
             st.success(f"Dice bot started with your filters. Check the new terminal and your {search_browser} window. Jobs will be saved to the Applicator (Pending).")
         except Exception as e:
             st.error(f"Could not start Dice bot: {e}")

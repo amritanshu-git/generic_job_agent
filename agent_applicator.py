@@ -13,20 +13,21 @@ import pandas as pd
 from dotenv import load_dotenv
 from openai import AsyncOpenAI
 import database as db
+import config
 from components.pdf_utils import generate_pdf_from_markdown
 from components.profile_settings import profile_resume_path_from_data
 
 load_dotenv()
 
-SUBMITTED_BASE = "data/submitted"
+SUBMITTED_BASE = config.SUBMITTED_BASE
 
 
 def _resumes_folder() -> str:
-    """Absolute path to the folder where resume PDFs are stored. From env RESUMES_FOLDER or default data/resumes."""
-    folder = os.getenv("RESUMES_FOLDER", "").strip()
+    """Absolute path to the folder where resume PDFs are stored. From env RESUMES_FOLDER or config RESUMES_DIR."""
+    folder = config.RESUMES_FOLDER
     if folder:
         return os.path.abspath(folder) if not os.path.isabs(folder) else folder
-    return os.path.abspath("data/resumes")
+    return os.path.abspath(config.RESUMES_DIR)
 
 
 def _resolve_resume_abs(resume_path: str) -> str:
@@ -34,8 +35,8 @@ def _resolve_resume_abs(resume_path: str) -> str:
     if not resume_path:
         return ""
     base = _resumes_folder()
-    configured = os.getenv("RESUMES_FOLDER", "").strip()
-    if configured and (resume_path.startswith("data/resumes") or resume_path.startswith("data\\resumes")):
+    configured = config.RESUMES_FOLDER
+    if configured and (resume_path.startswith("data/resumes") or resume_path.startswith("data\\resumes") or config.RESUMES_DIR in resume_path):
         candidate = os.path.join(base, os.path.basename(resume_path))
         if os.path.exists(candidate):
             return candidate
@@ -62,7 +63,7 @@ def _profile_cover_letter_path(profile_data: tuple, app_data: tuple) -> str:
     last = _sanitize_filename_part(last)
     # Use the profile name the user selected for this application; fallback "UserProfile" when missing
     profile_name = _sanitize_filename_part(profile_data[1] if profile_data and len(profile_data) > 1 else "") or "UserProfile"
-    return f"data/resumes/{first}_{last}_{profile_name}_CoverLetter.pdf"
+    return os.path.join(config.RESUMES_DIR, f"{first}_{last}_{profile_name}_CoverLetter.pdf")
 
 
 def _get_cover_letter_path(profile_data: tuple, app_data: tuple, job_cover_letter_path: Optional[str]) -> Optional[str]:
@@ -203,7 +204,7 @@ def _pdf_for_file_input(inputs: list, target_id: str, cover_letter_path: Optiona
         applicant_id = profile_data[0] if profile_data else None
         app_data = db.get_applicant_by_id(applicant_id) if applicant_id else None
         profile_pdf = profile_resume_path_from_data(profile_data, app_data) if (profile_data and app_data) else ""
-        master_pdf = f"data/resumes/{applicant_id}_master.pdf" if applicant_id else None
+        master_pdf = os.path.join(config.RESUMES_DIR, f"{applicant_id}_master.pdf") if applicant_id else None
         if profile_pdf and os.path.exists(profile_pdf):
             return (profile_pdf, False, True)
         if master_pdf and os.path.exists(master_pdf):
@@ -249,13 +250,9 @@ async def apply_to_job(job_id: int, url: str, profile_id: int, tailored_resume: 
     # 1. profile_data (Name, Exp, Skills)
     # 2. tailored_resume (The specific text for this job)
     
-    # Safety Check explicitly requested by user (REMOVED)
-    # Browser: only CDP connect (use 127.0.0.1 so IPv4 is used — localhost can resolve to ::1 and fail)
-    cdp_url = os.getenv("BROWSER_CDP_URL", "http://127.0.0.1:9222").strip()
-    if "localhost" in cdp_url:
-        cdp_url = cdp_url.replace("localhost", "127.0.0.1")
+    cdp_url = config.BROWSER_CDP_URL
     if not cdp_url:
-        msg = "BROWSER_CDP_URL is empty. Set it in .env or use default http://localhost:9222."
+        msg = "BROWSER_CDP_URL is empty. Set it in .env (e.g. http://127.0.0.1:9222)."
         print(msg)
         db.update_job_status(job_id, db.JobStatus.FAILED_BROWSER_SETUP, msg)
         return
@@ -269,7 +266,7 @@ async def apply_to_job(job_id: int, url: str, profile_id: int, tailored_resume: 
             last_err = None
             for attempt in range(5):
                 try:
-                    browser = await p.chromium.connect_over_cdp(cdp_url, timeout=10_000)
+                    browser = await p.chromium.connect_over_cdp(cdp_url, timeout=config.CDP_CONNECT_TIMEOUT_MS)
                     break
                 except Exception as e:
                     last_err = e
@@ -279,11 +276,12 @@ async def apply_to_job(job_id: int, url: str, profile_id: int, tailored_resume: 
             if browser is None:
                 err_detail = str(last_err) if last_err else "unknown"
                 msg = (
-                    "Could not connect to Edge on port 9222.\n\n"
+                    f"Could not connect to browser at {cdp_url}.\n\n"
                     "Do this every time BEFORE running the applicator:\n"
                     "1) Close ALL Edge windows (so a fresh Edge can start with debugging).\n"
                     "2) Double-click 1_start_edge_for_bot.bat (in the project folder) and wait until it says 'Edge is ready for the bot'.\n"
-                    "3) Then run the applicator (or Apply to Dice). If it still fails, close Edge fully (Task Manager -> End msedge.exe), then do steps 2 and 3 again."
+                    "3) Then run the applicator (or Apply to Dice). If it still fails, close Edge fully (Task Manager -> End msedge.exe), then do steps 2 and 3 again.\n"
+                    "      In .env set BROWSER_CDP_URL (see .env.example)."
                 )
                 print(msg)
                 print(f"Connection error: {err_detail}")
@@ -299,20 +297,20 @@ async def apply_to_job(job_id: int, url: str, profile_id: int, tailored_resume: 
             
             # 2. Navigate to Application Page
             print(f"Opening job URL in Edge (new tab in same window): {url[:80]}...")
-            await page.goto(url, wait_until="domcontentloaded", timeout=60000)
+            await page.goto(url, wait_until="domcontentloaded", timeout=config.PAGE_GOTO_TIMEOUT_MS)
             await page.bring_to_front()
             print("Job page should now be the active tab in Edge. Watch the bot fill the form.")
-            if (portal_type or "").lower() == "ashby":
+            if (portal_type or "").strip().lower() == db.PortalType.ASHBY.value.lower():
                 print("Ashby portal — using Ashby application flow.")
-            if (portal_type or "").lower() == "dice":
+            if (portal_type or "").strip().lower() == db.PortalType.DICE.value.lower():
                 print("Dice portal — looking for Apply, Easy Apply, or Continue Application button...")
                 await asyncio.sleep(2)  # let the page settle
                 try:
-                    await page.wait_for_load_state("networkidle", timeout=8000)
+                    await page.wait_for_load_state("networkidle", timeout=config.PAGE_NETWORK_IDLE_TIMEOUT_MS)
                 except Exception:
                     pass
                 clicked = False
-                click_timeout = 8000
+                click_timeout = config.CLICK_TIMEOUT_MS
                 # 1) Prefer "Easy Apply" (button, link, or text)
                 for locator_desc, loc in [
                     ("button 'Easy Apply'", page.get_by_role("button", name=re.compile(r"Easy\s*Apply", re.I))),
@@ -322,7 +320,7 @@ async def apply_to_job(job_id: int, url: str, profile_id: int, tailored_resume: 
                     try:
                         if await loc.count() > 0:
                             first = loc.first
-                            await first.scroll_into_view_if_needed(timeout=3000)
+                            await first.scroll_into_view_if_needed(timeout=config.SCROLL_VIEW_TIMEOUT_MS)
                             await first.click(timeout=click_timeout)
                             print(f"  Clicked {locator_desc}.")
                             clicked = True
@@ -340,7 +338,7 @@ async def apply_to_job(job_id: int, url: str, profile_id: int, tailored_resume: 
                         try:
                             if await loc.count() > 0:
                                 first = loc.first
-                                await first.scroll_into_view_if_needed(timeout=3000)
+                                await first.scroll_into_view_if_needed(timeout=config.SCROLL_VIEW_TIMEOUT_MS)
                                 await first.click(timeout=click_timeout)
                                 print(f"  Clicked {locator_desc}.")
                                 clicked = True
@@ -357,7 +355,7 @@ async def apply_to_job(job_id: int, url: str, profile_id: int, tailored_resume: 
                         try:
                             if await loc.count() > 0:
                                 first = loc.first
-                                await first.scroll_into_view_if_needed(timeout=3000)
+                                await first.scroll_into_view_if_needed(timeout=config.SCROLL_VIEW_TIMEOUT_MS)
                                 await first.click(timeout=click_timeout)
                                 print(f"  Clicked {locator_desc}.")
                                 clicked = True
@@ -380,7 +378,7 @@ async def apply_to_job(job_id: int, url: str, profile_id: int, tailored_resume: 
                 body_text = await page.evaluate("() => document.body.innerText")
                 body_lower = (body_text or "").lower()
                 # Dice: "Sorry this job is no longer available" — mark as Removed and skip
-                if (portal_type or "").lower() == "dice":
+                if (portal_type or "").strip().lower() == db.PortalType.DICE.value.lower():
                     removed_phrases = [
                         "sorry this job is no longer available",
                         "this job is no longer available",
@@ -435,18 +433,18 @@ async def apply_to_job(job_id: int, url: str, profile_id: int, tailored_resume: 
             if not _skip_loop:
                 # OpenAI Setup
                 openai_key = os.getenv("OPENAI_API_KEY")
-                openai_model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+                openai_model = config.OPENAI_MODEL
                 client = AsyncOpenAI(api_key=openai_key)
                 # --- BEGIN AGENT LOOP ---
-                max_steps = int(os.getenv("BOT_MAX_STEPS", "40"))  # allow longer forms and validation retries
+                max_steps = config.BOT_MAX_STEPS
                 action_history = []
                 submitted_answers = []  # (question/reason, value) for each TYPE so user can review
                 uploaded_ids = set()  # do not upload to same element again
                 filled_ids = set()    # do not type into same field again — move to next question
                 clicked_ids = set()   # do not click the same button/element again (e.g. same Yes/No choice)
                 dice_resume_uploaded_via_chooser = False  # True after Dice Replace + file chooser success
-                step_delay = int(os.getenv("BOT_STEP_DELAY", "4"))  # seconds between steps so you can watch
-                action_delay = int(os.getenv("BOT_ACTION_DELAY", "2"))  # seconds after each action
+                step_delay = config.BOT_STEP_DELAY_SEC
+                action_delay = config.BOT_ACTION_DELAY_SEC
                 for step in range(max_steps):
                     print(f"--- Step {step+1} ---")
                     await asyncio.sleep(step_delay)
@@ -532,7 +530,7 @@ async def apply_to_job(job_id: int, url: str, profile_id: int, tailored_resume: 
                     # File inputs: only upload resume to one labeled resume/CV and cover letter to one labeled cover letter (never resume into cover field)
                     file_inputs = [i for i in inputs if (i.get("type") or "").lower() == "file"]
                     # Dice: we cannot interact with the popup — skip resume, only upload cover letter and proceed
-                    resume_uploaded = dice_resume_uploaded_via_chooser or ((portal_type or "").lower() == "dice")
+                    resume_uploaded = dice_resume_uploaded_via_chooser or ((portal_type or "").strip().lower() == db.PortalType.DICE.value.lower())
                     cover_uploaded = False
                     for fi in file_inputs:
                         fid = fi.get("id")
@@ -543,11 +541,11 @@ async def apply_to_job(job_id: int, url: str, profile_id: int, tailored_resume: 
                             cover_uploaded = True
                         elif is_resume:
                             resume_uploaded = True
-                    if (portal_type or "").lower() == "dice":
+                    if (portal_type or "").strip().lower() == db.PortalType.DICE.value.lower():
                         print(f"[Dice] Step {step+1}: file_inputs={len(file_inputs)} | resume_uploaded={resume_uploaded} | cover_uploaded={cover_uploaded} | uploaded_ids={uploaded_ids}")
                     if file_inputs and (not resume_uploaded or not cover_uploaded):
                         # Dice: upload cover letter from step 1; others from step 2
-                        allow_upload = step >= 2 or ((portal_type or "").lower() == "dice" and not cover_uploaded and cover_letter_path)
+                        allow_upload = step >= 2 or ((portal_type or "").strip().lower() == db.PortalType.DICE.value.lower() and not cover_uploaded and cover_letter_path)
                         if allow_upload:
                             try:
                                 did_any = False
@@ -572,7 +570,7 @@ async def apply_to_job(job_id: int, url: str, profile_id: int, tailored_resume: 
                                         did_any = True
                                         print(f"[Dice] Auto-uploaded cover letter to {file_id}.")
                                         break
-                                    if is_resume and (portal_type or "").lower() == "dice":
+                                    if is_resume and (portal_type or "").strip().lower() == db.PortalType.DICE.value.lower():
                                         uploaded_ids.add(file_id)
                                         did_any = True
                                         break
@@ -593,7 +591,7 @@ async def apply_to_job(job_id: int, url: str, profile_id: int, tailored_resume: 
                                             did_any = True
                                             break
                                 # Fallback: "Upload your cover letter" is the button; find the file input associated with it (may be hidden)
-                                if not did_any and (portal_type or "").lower() == "dice" and not cover_uploaded and cover_letter_path and os.path.exists(cover_letter_path):
+                                if not did_any and (portal_type or "").strip().lower() == db.PortalType.DICE.value.lower() and not cover_uploaded and cover_letter_path and os.path.exists(cover_letter_path):
                                     try:
                                         sel = await page.evaluate('''() => {
                                             const text = "upload your cover letter";
@@ -636,7 +634,7 @@ async def apply_to_job(job_id: int, url: str, profile_id: int, tailored_resume: 
                                 if did_any:
                                     await asyncio.sleep(action_delay)
                                     # Dice: after uploading cover letter, try to click Next/Continue so we don't rely on LLM
-                                    if (portal_type or "").lower() == "dice":
+                                    if (portal_type or "").strip().lower() == db.PortalType.DICE.value.lower():
                                         try:
                                             clicked_next = False
                                             for _name, loc in [
@@ -656,7 +654,7 @@ async def apply_to_job(job_id: int, url: str, profile_id: int, tailored_resume: 
                                                 txt = (await first.text_content() or "").strip().lower()
                                                 if "application" in txt:
                                                     continue
-                                                await first.click(timeout=5000)
+                                                await first.click(timeout=config.CLICK_TIMEOUT_MS)
                                                 action_history.append(f"Step {step+1}: CLICK Next/Continue (auto after cover letter)")
                                                 await asyncio.sleep(action_delay)
                                                 clicked_next = True
@@ -675,7 +673,7 @@ async def apply_to_job(job_id: int, url: str, profile_id: int, tailored_resume: 
                                     resume_id = fid
                                     break
                             if resume_id:
-                                if (portal_type or "").lower() == "dice":
+                                if (portal_type or "").strip().lower() == db.PortalType.DICE.value.lower():
                                     history_str = (history_str + "\nDICE: Do NOT open the three-dot popup (we cannot interact with it). UPLOAD cover letter only to the field labeled 'Upload your cover letter', then click Next/Continue or fill other fields and SUBMIT.") if history_str else "DICE: Do not open popup. Upload cover letter only, then proceed."
                                 else:
                                     history_str = (history_str + "\nCRITICAL (DICE): (1) CLICK three-dot (⋯ or ⋮) to open the popup. (2) In the popup, CLICK 'Replace'; close the file dialog when it opens. (3) UPLOAD resume to the field labeled 'Upload your resume' and UPLOAD cover letter to the field labeled 'Upload your cover letter' — use each field's exact id from the list.") if history_str else "CRITICAL (DICE): Open popup, CLICK Replace; close dialog. Then UPLOAD to 'Upload your resume' and 'Upload your cover letter'."
@@ -713,7 +711,7 @@ async def apply_to_job(job_id: int, url: str, profile_id: int, tailored_resume: 
                         elif next_id and next_id not in stuck_two_ids:
                             print(f"Stuck on Yes/No toggle. Auto-clicking Next/Continue: {next_id}")
                             try:
-                                await page.click(f"#{next_id}", timeout=5000)
+                                await page.click(f"#{next_id}", timeout=config.CLICK_TIMEOUT_MS)
                                 action_history.append(f"Step {step+1}: CLICK {next_id} (auto - advance past Yes/No)")
                                 await asyncio.sleep(action_delay)
                                 continue
@@ -726,7 +724,7 @@ async def apply_to_job(job_id: int, url: str, profile_id: int, tailored_resume: 
                     defaults_str = ""
                     if application_defaults:
                         defaults_str = "EXTRA FORM ANSWERS — use when the question or label is SIMILAR in meaning (e.g. 'Do you need sponsorship?' matches Work authorization; 'Salary?' matches Salary expectations). For Yes/No questions, choose the option that fits the value below.\n" + "\n".join(f"  {k} -> {v}" for k, v in application_defaults.items())
-                    is_ashby = (portal_type or "").lower() == "ashby"
+                    is_ashby = (portal_type or "").strip().lower() == db.PortalType.ASHBY.value.lower()
                     site_instructions = ""
                     system_content = "You are a specialized automation engine. Reply ONLY in strict JSON matching the schema."
                     if is_ashby:
@@ -826,7 +824,7 @@ async def apply_to_job(job_id: int, url: str, profile_id: int, tailored_resume: 
                         elif action == "SUBMIT":
                             if target_id:
                                 print(f"Clicking submit button #{target_id}...")
-                                await page.click(f"#{target_id}", timeout=5000)
+                                await page.click(f"#{target_id}", timeout=config.CLICK_TIMEOUT_MS)
                                 await asyncio.sleep(3)
                                 body_after_raw = await page.evaluate("() => document.body.innerText")
                                 body_after = body_after_raw.lower()
@@ -957,7 +955,7 @@ async def apply_to_job(job_id: int, url: str, profile_id: int, tailored_resume: 
                                         next_id = inp.get("id")
                                         break
                                 if next_id:
-                                    await page.click(f"#{next_id}", timeout=5000)
+                                    await page.click(f"#{next_id}", timeout=config.CLICK_TIMEOUT_MS)
                                     action_history[-1] = f"Step {step+1}: CLICK {next_id} (skipped duplicate {target_id}) - {reason}"
                                 await asyncio.sleep(action_delay)
                                 continue
@@ -977,17 +975,17 @@ async def apply_to_job(job_id: int, url: str, profile_id: int, tailored_resume: 
                                 if next_id:
                                     print(f"Overriding CLICK {target_id} -> CLICK {next_id} (advance past Yes/No)")
                                     action_history[-1] = f"Step {step+1}: CLICK {next_id} (override - was {target_id}) - {reason}"
-                                    await page.click(f"#{next_id}", timeout=5000)
+                                    await page.click(f"#{next_id}", timeout=config.CLICK_TIMEOUT_MS)
                                 else:
                                     print(f"Skipping CLICK on stuck id {target_id}; no Next/Continue found.")
                             else:
                                 # Dice: clicking Replace opens a file chooser — supply our resume so the dialog closes with the file set
-                                if (portal_type or "").lower() == "dice":
+                                if (portal_type or "").strip().lower() == db.PortalType.DICE.value.lower():
                                     target_inp = next((i for i in inputs if i.get("id") == target_id), None)
                                     target_text = ((target_inp.get("text") or target_inp.get("labelOrContext") or "") if target_inp else "").lower().strip()
                                     if target_text == "replace":
                                         # Dice: cannot interact with popup — skip resume, mark done, proceed to cover letter
-                                        if (portal_type or "").lower() == "dice":
+                                        if (portal_type or "").strip().lower() == db.PortalType.DICE.value.lower():
                                             file_inputs_here = [i for i in inputs if (i.get("type") or "").lower() == "file"]
                                             resume_input_id = None
                                             for fi in file_inputs_here:
@@ -1054,8 +1052,8 @@ async def apply_to_job(job_id: int, url: str, profile_id: int, tailored_resume: 
                                             if not uploaded_via_direct:
                                                 try:
                                                     print(f"[Dice] Expecting file chooser, then clicking Replace #{target_id} (use absolute path)...")
-                                                    async with page.expect_file_chooser(timeout=10000) as fc_info:
-                                                        await page.click(f"#{target_id}", timeout=5000)
+                                                    async with page.expect_file_chooser(timeout=config.FILE_CHOOSER_TIMEOUT_MS) as fc_info:
+                                                        await page.click(f"#{target_id}", timeout=config.CLICK_TIMEOUT_MS)
                                                     file_chooser = await fc_info.value
                                                     await file_chooser.set_files(resume_abs)
                                                     _save_submitted_resume(job_id, resume_abs, portal_type, app_data)
@@ -1140,14 +1138,14 @@ async def apply_to_job(job_id: int, url: str, profile_id: int, tailored_resume: 
                                         else:
                                             if not resume_path:
                                                 print(f"[Dice] No resume path (resume_input_id={resume_input_id}); clicking Replace only.")
-                                            await page.click(f"#{target_id}", timeout=5000)
+                                            await page.click(f"#{target_id}", timeout=config.CLICK_TIMEOUT_MS)
                                             clicked_ids.add(target_id)
                                         await asyncio.sleep(1.0)
                                         await asyncio.sleep(action_delay)
                                         continue
-                                await page.click(f"#{target_id}", timeout=5000)
+                                await page.click(f"#{target_id}", timeout=config.CLICK_TIMEOUT_MS)
                                 clicked_ids.add(target_id)
-                                if (portal_type or "").lower() == "dice":
+                                if (portal_type or "").strip().lower() == db.PortalType.DICE.value.lower():
                                     await asyncio.sleep(1.0)
                                     # If we didn't click Replace (e.g. we clicked three-dot), popup is open — click Replace to open the file dialog
                                     target_inp = next((i for i in inputs if i.get("id") == target_id), None)
@@ -1161,7 +1159,7 @@ async def apply_to_job(job_id: int, url: str, profile_id: int, tailored_resume: 
                                                 page.get_by_text(re.compile(r"^Replace$", re.I)),
                                             ]:
                                                 if await replace_loc.count() > 0:
-                                                    await replace_loc.first.click(timeout=5000)
+                                                    await replace_loc.first.click(timeout=config.CLICK_TIMEOUT_MS)
                                                     print("Dice: auto-clicked Replace in popup to open file dialog.")
                                                     action_history.append(f"Step {step+1}: CLICK Replace (auto in popup) - {reason}")
                                                     replace_clicked = True
@@ -1278,9 +1276,9 @@ async def apply_to_job(job_id: int, url: str, profile_id: int, tailored_resume: 
                                             }}''')
                                         except Exception as e:
                                             print(f"[TYPE] Set value via JS failed for {target_id}: {e}, falling back to fill()")
-                                            await page.fill(f"#{target_id}", value, timeout=5000)
+                                            await page.fill(f"#{target_id}", value, timeout=config.CLICK_TIMEOUT_MS)
                                     else:
-                                        await page.fill(f"#{target_id}", value, timeout=5000)
+                                        await page.fill(f"#{target_id}", value, timeout=config.CLICK_TIMEOUT_MS)
                                     filled_ids.add(target_id)
                                     submitted_answers.append((reason.strip() or target_id, value or ""))
                                     await asyncio.sleep(action_delay)
@@ -1363,7 +1361,7 @@ async def apply_to_job(job_id: int, url: str, profile_id: int, tailored_resume: 
                 log = (
                     "Could not connect to Edge (or browser closed).\n"
                     "Fix: 1) Run 1_start_edge_for_bot.bat and wait for Edge to open.\n"
-                    "     2) In .env set: BROWSER_CDP_URL=http://127.0.0.1:9222\n"
+                    "     2) In .env set BROWSER_CDP_URL (see .env.example).\n"
                     "     3) Run 2_run_applicator.bat again.\n\n" + tb
                 )
             else:
@@ -1377,7 +1375,7 @@ async def apply_to_job(job_id: int, url: str, profile_id: int, tailored_resume: 
             db.update_job_status(job_id, db.JobStatus.FAILED, log, application_log=app_log, apply_url_final=_final_url)
             print("Failure reason saved. In the app, click 'Failure reason' on this job to see details.")
         finally:
-            if (portal_type or "").strip().lower() == "dice":
+            if (portal_type or "").strip().lower() == db.PortalType.DICE.value.lower():
                 if page:
                     try:
                         await page.close()
@@ -1393,29 +1391,30 @@ async def run_applicator_queue():
     """Pulls jobs ready to apply and processes them sequentially. Only Ashby portal is supported for now."""
     
     conn = db.sqlite3.connect(db.DB_PATH)
+    ashby_val = db.PortalType.ASHBY.value
     ready_df = pd.read_sql_query(
-        "SELECT * FROM jobs WHERE status IN (?, ?) AND (portal_type = 'Ashby' OR (portal_type IS NULL AND url LIKE '%ashby%'))",
+        "SELECT * FROM jobs WHERE status IN (?, ?) AND (portal_type = ? OR (portal_type IS NULL AND url LIKE '%ashby%'))",
         conn,
-        params=(db.JobStatus.READY_TO_APPLY, db.JobStatus.READY_TO_APPLY_ORIGINAL_PDF),
+        params=(db.JobStatus.READY_TO_APPLY, db.JobStatus.READY_TO_APPLY_ORIGINAL_PDF, ashby_val),
     )
     conn.close()
     # Normalize: treat NULL portal_type but ashby URL as Ashby for this run
     if not ready_df.empty and 'portal_type' in ready_df.columns:
         ready_df = ready_df.copy()
         mask = ready_df['portal_type'].isna() & ready_df['url'].str.lower().str.contains('ashby', na=False)
-        ready_df.loc[mask, 'portal_type'] = 'Ashby'
+        ready_df.loc[mask, 'portal_type'] = ashby_val
 
     if ready_df.empty:
-        print("No jobs currently marked as 'Ready to Apply' with portal Ashby.")
+        print(f"No jobs currently marked as 'Ready to Apply' with portal {ashby_val}.")
         print("")
         print("To queue jobs for the bot:")
         print("  1. Open the Streamlit app (Job Queue & Tailoring tab).")
         print("  2. For each job: pick a Profile -> Proceed -> then click 'Approve for Bot'.")
-        print("  3. The job status must show 'Queued' and Portal 'Ashby'.")
+        print(f"  3. The job status must show 'Queued' and Portal '{ashby_val}'.")
         print("  4. Then run this script again.")
         return False
 
-    max_per_run = int(os.getenv("BOT_MAX_JOBS_PER_RUN", "2"))  # limit attempts so sites don't block
+    max_per_run = config.BOT_MAX_JOBS_PER_RUN
     jobs_to_run = ready_df.head(max_per_run)
     if len(ready_df) > max_per_run:
         print(f"Limiting to {max_per_run} job(s) this run ({len(ready_df)} queued). Run again later for the rest.")
@@ -1447,14 +1446,14 @@ async def run_applicator_queue():
             prof_data = db.get_profile_by_id(profile_id)
             text_to_use = prof_data[5] if prof_data else ""
             
-        portal_type = (job.get('portal_type') or db.get_portal_from_url(url) or 'Ashby')
+        portal_type = (job.get('portal_type') or db.get_portal_from_url(url) or db.PortalType.ASHBY.value)
         job_company = (job.get('company') or '').strip()
         job_title = (job.get('title') or '').strip()
         cl_path = job.get('cover_letter_path')
         if cl_path and not os.path.exists(cl_path):
             cl_path = None
-        if not cl_path and os.path.exists(f"data/cover_letters/{job_id}.pdf"):
-            cl_path = f"data/cover_letters/{job_id}.pdf"
+        if not cl_path and os.path.exists(os.path.join(config.COVER_LETTERS_DIR, f"{job_id}.pdf")):
+            cl_path = os.path.join(config.COVER_LETTERS_DIR, f"{job_id}.pdf")
         print(f"\n>>> Opening Edge for job {job_id}: {job_title} at {job_company} [Portal: {portal_type}] <<<\n")
         try:
             await apply_to_job(job_id, url, profile_id, text_to_use, selected_version, portal_type, job_company=job_company, job_title=job_title, cover_letter_path=cl_path)
@@ -1462,7 +1461,7 @@ async def run_applicator_queue():
             print(f"Job {job_id} failed with error: {e}")
             print(traceback.format_exc())
             db.update_job_status(job_id, db.JobStatus.FAILED, traceback.format_exc())
-        await asyncio.sleep(3)
+        await asyncio.sleep(config.APPLY_SLEEP_BETWEEN_JOBS_SEC)
     return True
 
 if __name__ == "__main__":

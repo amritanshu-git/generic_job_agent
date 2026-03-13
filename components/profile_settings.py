@@ -1,6 +1,7 @@
 import streamlit as st
 import database as db
 import pandas as pd
+import config
 from openai import OpenAI
 import os
 import json
@@ -22,7 +23,7 @@ def _profile_cover_letter_path(first_name: str, last_name: str, profile_name: st
     first = _sanitize_filename_part(first_name)
     last = _sanitize_filename_part(last_name)
     profile = _sanitize_filename_part(profile_name)
-    return f"data/resumes/{first}_{last}_{profile}_CoverLetter.pdf"
+    return os.path.join(config.RESUMES_DIR, f"{first}_{last}_{profile}_CoverLetter.pdf")
 
 
 def _profile_resume_path(first_name: str, last_name: str, profile_name: str) -> str:
@@ -30,7 +31,7 @@ def _profile_resume_path(first_name: str, last_name: str, profile_name: str) -> 
     first = _sanitize_filename_part(first_name)
     last = _sanitize_filename_part(last_name)
     profile = _sanitize_filename_part(profile_name)
-    return f"data/resumes/{first}_{last}_{profile}.pdf"
+    return os.path.join(config.RESUMES_DIR, f"{first}_{last}_{profile}.pdf")
 
 
 def profile_resume_path_from_data(profile_data, app_data) -> str:
@@ -83,7 +84,7 @@ def render():
     base_resume = st.file_uploader("Upload Master Resume to auto-fill details (PDF)", type="pdf", key="base_resume")
     if base_resume and st.button("Extract & Auto-Fill Applicant"):
         openai_key = os.getenv("OPENAI_API_KEY")
-        openai_model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+        openai_model = config.OPENAI_MODEL
         if not openai_key or openai_key == "your_api_key_here":
             st.error("Please add your OpenAI API Key to the `.env` file.")
         else:
@@ -106,7 +107,7 @@ def render():
                     - total_experience_years (string, e.g. '5', '10+')
                     
                     Resume Text:
-                    {resume_text[:int(os.getenv("LLM_MAX_TOKENS", 5000))]}
+                    {resume_text[:config.LLM_MAX_TOKENS]}
                     """
                     response = client.chat.completions.create(
                         model=openai_model,
@@ -134,8 +135,8 @@ def render():
                         new_id = db.add_or_update_applicant(nf.strip(), nl.strip(), ne.strip(), np.strip(), nx.strip(), applicant_id=target_id)
                         
                         # Save the PDF to disk for this applicant
-                        os.makedirs("data/resumes", exist_ok=True)
-                        with open(f"data/resumes/{new_id}_master.pdf", "wb") as f:
+                        os.makedirs(config.RESUMES_DIR, exist_ok=True)
+                        with open(os.path.join(config.RESUMES_DIR, f"{new_id}_master.pdf"), "wb") as f:
                             base_resume.seek(0)
                             f.write(base_resume.read())
                             
@@ -260,7 +261,7 @@ def render():
                     st.error("Please upload a resume for this profile.")
                 else:
                     openai_key = os.getenv("OPENAI_API_KEY")
-                    openai_model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+                    openai_model = config.OPENAI_MODEL
                     
                     if not openai_key or openai_key == "your_api_key_here":
                         st.error("Please add your OpenAI API Key to the `.env` file.")
@@ -289,7 +290,7 @@ def render():
                                 )
                                 
                                 Resume Text:
-                                {resume_text[:int(os.getenv("LLM_MAX_TOKENS", 7000))]}
+                                {resume_text[:config.LLM_MAX_TOKENS]}
                                 """
                                 
                                 response = client.chat.completions.create(
@@ -310,7 +311,7 @@ def render():
                                 
                                 new_prof_id = db.add_or_update_profile(selected_applicant_id, new_profile_name, years_exp, resume_text, employment_history_json=history_json, skills_json=skills_json)
                                 
-                                os.makedirs("data/resumes", exist_ok=True)
+                                os.makedirs(config.RESUMES_DIR, exist_ok=True)
                                 app_row = applicants_df[applicants_df["id"] == selected_applicant_id].iloc[0]
                                 resume_path = _profile_resume_path(
                                     str(app_row.get("first_name", "")),
@@ -407,7 +408,7 @@ def render():
                         st.caption("No cover letter uploaded for this profile.")
                     cover_letter_upload = st.file_uploader("Upload / replace cover letter (PDF)", type="pdf", key=f"cl_upload_{profile['id']}")
                     if cover_letter_upload and st.button("Save Cover Letter", key=f"save_cl_{profile['id']}"):
-                        os.makedirs("data/resumes", exist_ok=True)
+                        os.makedirs(config.RESUMES_DIR, exist_ok=True)
                         with open(cl_path, "wb") as f:
                             cover_letter_upload.seek(0)
                             f.write(cover_letter_upload.read())

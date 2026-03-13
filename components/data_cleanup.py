@@ -7,6 +7,7 @@ Deletes: everything else in data/resumes, all data/cover_letters, data/submitted
 import os
 import shutil
 import database as db
+import config
 
 # Project root (parent of components/) so paths work regardless of cwd
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -55,7 +56,7 @@ def clear_data_except_profile_linked(verbose=False):
 
     deleted = 0
     dirs_removed = 0
-    data_dir = os.path.join(_ROOT, "data")
+    data_dir = os.path.join(_ROOT, config.DATA_DIR)
 
     if not os.path.isdir(data_dir):
         if verbose:

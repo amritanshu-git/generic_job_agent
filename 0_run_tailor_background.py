@@ -107,8 +107,9 @@ def main():
 
 
 if __name__ == "__main__":
-    run_once = os.getenv("TAILOR_RUN_ONCE", "").strip().lower() in ("1", "true", "yes")
-    interval_sec = max(60, int(os.getenv("TAILOR_POLL_INTERVAL_SEC", "300")))  # default 5 min, minimum 1 min
+    import config as _cfg
+    run_once = _cfg.TAILOR_RUN_ONCE
+    interval_sec = _cfg.TAILOR_POLL_INTERVAL_SEC
 
     if run_once:
         main()

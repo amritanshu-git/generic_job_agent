@@ -11,36 +11,30 @@ from urllib.parse import quote_plus
 from playwright.async_api import async_playwright
 from dotenv import load_dotenv
 import database as db
+import config
 
 load_dotenv()
 
-# How many jobs to grab per run (saved to DB; no re-apply if URL already exists)
-DICE_MAX_JOBS = int(os.getenv("DICE_MAX_JOBS", "20"))
-DICE_SEARCH_QUERY = os.getenv("DICE_SEARCH_QUERY", "AI engineer")
-DICE_LOCATION = os.getenv("DICE_LOCATION", "Bay Area")
-STEP_DELAY = int(os.getenv("DICE_STEP_DELAY", "3"))
-# Filters (from UI or .env): Easy Apply (yes/no), Work type (any/remote/hybrid/onsite), Willing to sponsor (1/0)
-DICE_EASY_APPLY = (os.getenv("DICE_EASY_APPLY", "yes") or "yes").strip().lower() == "yes"
-DICE_WORK_TYPE = (os.getenv("DICE_WORK_TYPE", "any") or "any").strip().lower()
-DICE_WILLING_SPONSOR = (os.getenv("DICE_WILLING_SPONSOR", "0") or "0").strip() in ("1", "true", "yes")
+DICE_MAX_JOBS = config.DICE_MAX_JOBS
+DICE_SEARCH_QUERY = config.DICE_SEARCH_QUERY
+DICE_LOCATION = config.DICE_LOCATION
+STEP_DELAY = config.DICE_STEP_DELAY_SEC
+DICE_EASY_APPLY = config.DICE_EASY_APPLY
+DICE_WORK_TYPE = config.DICE_WORK_TYPE
+DICE_WILLING_SPONSOR = config.DICE_WILLING_SPONSOR
 
 
 async def _connect_browser(p):
-    """Connect to browser via CDP for Dice search. Uses DICE_SEARCH_CDP_URL (e.g. Chrome 9223) or fallback BROWSER_CDP_URL (Edge 9222)."""
-    cdp_url = (
-        os.getenv("DICE_SEARCH_CDP_URL", "").strip()
-        or os.getenv("BROWSER_CDP_URL", "http://127.0.0.1:9222").strip()
-    )
-    if "localhost" in cdp_url:
-        cdp_url = cdp_url.replace("localhost", "127.0.0.1")
+    """Connect to browser via CDP for Dice search. Uses DICE_SEARCH_CDP_URL or fallback BROWSER_CDP_URL."""
+    cdp_url = config.DICE_SEARCH_CDP_URL or config.BROWSER_CDP_URL
     if not cdp_url:
         print("DICE_SEARCH_CDP_URL (or BROWSER_CDP_URL) is empty. Set in .env. Run 1_start_chrome_for_dice.bat or 1_start_edge_for_bot.bat first.")
         return None
-    browser_name = "Chrome" if "9223" in cdp_url else "browser"
+    browser_name = "Chrome" if config.DICE_SEARCH_CDP_URL else "browser"
     print(f"Connecting to CDP at: {cdp_url}")
     for attempt in range(5):
         try:
-            browser = await p.chromium.connect_over_cdp(cdp_url, timeout=10_000)
+            browser = await p.chromium.connect_over_cdp(cdp_url, timeout=config.CDP_CONNECT_TIMEOUT_MS)
             print(f"Connected to {browser_name}. All activity will be visible in your browser.")
             return browser
         except Exception as e:
@@ -62,8 +56,8 @@ async def _apply_dice_filters(page):
     # Expand "All filters" if present so filter options are visible
     try:
         all_filters = page.get_by_text("All filters", exact=False).first
-        if await all_filters.is_visible(timeout=2000):
-            await all_filters.click(timeout=3000)
+        if await all_filters.is_visible(timeout=config.SCROLL_VIEW_TIMEOUT_MS):
+            await all_filters.click(timeout=config.CLICK_TIMEOUT_MS)
             await asyncio.sleep(1.5)
     except Exception:
         pass
@@ -71,7 +65,7 @@ async def _apply_dice_filters(page):
     if DICE_EASY_APPLY:
         try:
             easy = page.get_by_text("Easy Apply", exact=False).first
-            await easy.click(timeout=4000)
+            await easy.click(timeout=config.CLICK_TIMEOUT_MS)
             await asyncio.sleep(1)
             print("  Applied filter: Easy Apply")
         except Exception as e:
@@ -82,7 +76,7 @@ async def _apply_dice_filters(page):
         label = work_labels.get(DICE_WORK_TYPE) or DICE_WORK_TYPE
         try:
             work_opt = page.get_by_text(label, exact=False).first
-            await work_opt.click(timeout=4000)
+            await work_opt.click(timeout=config.CLICK_TIMEOUT_MS)
             await asyncio.sleep(1)
             print(f"  Applied filter: Work type = {label}")
         except Exception as e:
@@ -91,13 +85,13 @@ async def _apply_dice_filters(page):
     if DICE_WILLING_SPONSOR:
         try:
             sponsor = page.get_by_text("sponsor", exact=False).first
-            await sponsor.click(timeout=4000)
+            await sponsor.click(timeout=config.CLICK_TIMEOUT_MS)
             await asyncio.sleep(1)
             print("  Applied filter: Willing to sponsor")
         except Exception:
             try:
                 visa = page.get_by_text("visa", exact=False).first
-                await visa.click(timeout=4000)
+                await visa.click(timeout=config.CLICK_TIMEOUT_MS)
                 await asyncio.sleep(1)
                 print("  Applied filter: Visa sponsorship")
             except Exception as e:
@@ -107,16 +101,16 @@ async def _apply_dice_filters(page):
         clicked = False
         for label in ["Apply filter", "Apply filters", "Apply"]:
             loc = page.get_by_role("button", name=re.compile(re.escape(label), re.I))
-            if await loc.count() > 0 and await loc.first.is_visible(timeout=2000):
-                await loc.first.click(timeout=5000)
+            if await loc.count() > 0 and await loc.first.is_visible(timeout=config.SCROLL_VIEW_TIMEOUT_MS):
+                await loc.first.click(timeout=config.CLICK_TIMEOUT_MS)
                 print(f"  Clicked '{label}'.")
                 await asyncio.sleep(STEP_DELAY + 1)
                 clicked = True
                 break
         if not clicked:
             loc = page.get_by_text(re.compile(r"Apply\s+filter(s)?", re.I))
-            if await loc.count() > 0 and await loc.first.is_visible(timeout=2000):
-                await loc.first.click(timeout=5000)
+            if await loc.count() > 0 and await loc.first.is_visible(timeout=config.SCROLL_VIEW_TIMEOUT_MS):
+                await loc.first.click(timeout=config.CLICK_TIMEOUT_MS)
                 print("  Clicked Apply filter.")
                 await asyncio.sleep(STEP_DELAY + 1)
     except Exception as e:
@@ -172,8 +166,8 @@ async def _click_dice_next_page(page) -> bool:
             page.get_by_role("link", name=re.compile(r"^Next$", re.I)),
             page.get_by_role("button", name=re.compile(r"^Next$", re.I)),
         ]:
-            if await loc.count() > 0 and await loc.first.is_visible(timeout=2000):
-                await loc.first.click(timeout=5000)
+            if await loc.count() > 0 and await loc.first.is_visible(timeout=config.SCROLL_VIEW_TIMEOUT_MS):
+                await loc.first.click(timeout=config.CLICK_TIMEOUT_MS)
                 await asyncio.sleep(STEP_DELAY + 1)
                 return True
     except Exception as e:
@@ -226,7 +220,7 @@ async def _scrape_job_page_content(page):
 async def _scrape_job_page(page, job_url: str):
     """Open a job detail page and return title, company, description, portal_job_id, posted_days_ago, is_already_applied."""
     try:
-        await page.goto(job_url, wait_until="domcontentloaded", timeout=25000)
+        await page.goto(job_url, wait_until="domcontentloaded", timeout=config.DICE_PAGE_GOTO_TIMEOUT_MS)
         await page.bring_to_front()
         await asyncio.sleep(STEP_DELAY)
         return await _scrape_job_page_content(page)
@@ -254,7 +248,7 @@ async def run_dice():
 
             url = _dice_search_url()
             print(f"Opening Dice search: {url}")
-            await page.goto(url, wait_until="domcontentloaded", timeout=60000)
+            await page.goto(url, wait_until="domcontentloaded", timeout=config.PAGE_GOTO_TIMEOUT_MS)
             await page.bring_to_front()
             await asyncio.sleep(STEP_DELAY)
 
@@ -292,7 +286,7 @@ async def run_dice():
                     job_tab = None
                     try:
                         job_tab = await page.context.new_page()
-                        await job_tab.goto(job_url, wait_until="domcontentloaded", timeout=25000)
+                        await job_tab.goto(job_url, wait_until="domcontentloaded", timeout=config.DICE_PAGE_GOTO_TIMEOUT_MS)
                         await job_tab.bring_to_front()
                         await asyncio.sleep(STEP_DELAY)
                         title, company, description, portal_job_id, posted_days_ago, is_already_applied = await _scrape_job_page_content(job_tab)

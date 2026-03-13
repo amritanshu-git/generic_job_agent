@@ -5,12 +5,9 @@ import os
 import json
 from openai import AsyncOpenAI
 from dotenv import load_dotenv
+import config
 
 load_dotenv()
-
-# When showing the browser: use Edge (like applicator), wait for full load, and stay open so you can see
-SCRAPER_VIEWER_DELAY_SEC = int(os.getenv("SCRAPER_VIEWER_DELAY_SEC", "10"))  # seconds to keep page visible before close
-SCRAPER_PAGE_WAIT_SEC = int(os.getenv("SCRAPER_PAGE_WAIT_SEC", "6"))         # seconds to wait after load before extracting
 
 
 async def fetch_page_context(url: str, headless: bool = True) -> dict:
@@ -31,12 +28,11 @@ async def fetch_page_context(url: str, headless: bool = True) -> dict:
         page = await context.new_page()
         try:
             if headless:
-                await page.goto(url, wait_until="domcontentloaded", timeout=15000)
+                await page.goto(url, wait_until="domcontentloaded", timeout=config.SCRAPER_GOTO_TIMEOUT_MS)
                 await asyncio.sleep(3)
             else:
-                # Visible run: wait for full load so the page paints and you can see it
-                await page.goto(url, wait_until="load", timeout=25000)
-                await asyncio.sleep(SCRAPER_PAGE_WAIT_SEC)
+                await page.goto(url, wait_until="load", timeout=config.SCRAPER_GOTO_LOAD_TIMEOUT_MS)
+                await asyncio.sleep(config.SCRAPER_PAGE_WAIT_SEC)
 
             # Extract full body text and links
             context_data["text"] = await page.evaluate("() => document.body.innerText")
@@ -49,8 +45,8 @@ async def fetch_page_context(url: str, headless: bool = True) -> dict:
 
             if not headless:
                 # Keep page open so you can see what was loaded before we close
-                print(f"Page loaded. You have {SCRAPER_VIEWER_DELAY_SEC}s to view it, then closing.")
-                await asyncio.sleep(SCRAPER_VIEWER_DELAY_SEC)
+                print(f"Page loaded. You have {config.SCRAPER_VIEWER_DELAY_SEC}s to view it, then closing.")
+                await asyncio.sleep(config.SCRAPER_VIEWER_DELAY_SEC)
         except Exception as e:
             print(f"Error fetching URL: {e}")
         finally:
@@ -79,7 +75,7 @@ async def analyze_and_ingest_job(url: str, max_jobs: int = 5, headless: bool = T
         return False
         
     client = AsyncOpenAI(api_key=openai_key)
-    openai_model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+    openai_model = config.OPENAI_MODEL
     
     links_json = json.dumps(page_links[:150]) # cap to avoid token limits
     

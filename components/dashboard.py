@@ -2,10 +2,11 @@ import os
 import shutil
 import streamlit as st
 import database as db
+import config
 from components import data_cleanup
 
-SUBMITTED_RESUMES_DIR = "data/submitted_resumes"
-SUBMITTED_BASE_DIR = "data/submitted"
+SUBMITTED_RESUMES_DIR = config.SUBMITTED_RESUMES_DIR
+SUBMITTED_BASE_DIR = config.SUBMITTED_BASE
 
 
 def _clear_dashboard_state():

@@ -6,8 +6,9 @@ import json
 import os
 import hashlib
 
-# Default to jobs.db if not specified in .env
-DB_PATH = os.getenv("DB_PATH", "jobs.db")
+import config as _config
+DB_PATH = _config.DB_PATH
+PortalType = _config.PortalType
 
 
 class JobStatus(str, Enum):
@@ -76,7 +77,7 @@ def init_db():
     except sqlite3.OperationalError:
         pass
     try:
-        cursor.execute("ALTER TABLE jobs ADD COLUMN portal_type TEXT DEFAULT 'Generic'")
+        cursor.execute(f"ALTER TABLE jobs ADD COLUMN portal_type TEXT DEFAULT '{PortalType.GENERIC.value}'")
     except sqlite3.OperationalError:
         pass
     try:
@@ -125,7 +126,7 @@ def init_db():
             pass
     # Backfill: treat all existing jobs as Ashby (only supported portal for now)
     try:
-        cursor.execute("UPDATE jobs SET portal_type = 'Ashby' WHERE portal_type IS NULL OR portal_type = 'Generic'")
+        cursor.execute(f"UPDATE jobs SET portal_type = ? WHERE portal_type IS NULL OR portal_type = ?", (PortalType.ASHBY.value, PortalType.GENERIC.value))
     except sqlite3.OperationalError:
         pass
 
@@ -186,15 +187,15 @@ def init_db():
     conn.close()
 
 def get_portal_from_url(url: str) -> str:
-    """Detect portal type from job URL. Used by scraper/ingestor to set portal_type."""
+    """Detect portal type from job URL. Returns PortalType.value (e.g. Ashby, Dice, Generic)."""
     if not url:
-        return "Generic"
+        return PortalType.GENERIC.value
     u = url.lower()
     if "ashby" in u or "ashbyhq" in u:
-        return "Ashby"
+        return PortalType.ASHBY.value
     if "dice.com" in u:
-        return "Dice"
-    return "Generic"
+        return PortalType.DICE.value
+    return PortalType.GENERIC.value
 
 
 def _normalize(s: Optional[str]) -> str:

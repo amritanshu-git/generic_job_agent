@@ -3,6 +3,7 @@ import shutil
 import threading
 import streamlit as st
 import database as db
+import config
 import os
 import tempfile
 from components import data_cleanup
@@ -247,7 +248,7 @@ def _tailored_or_enhanced_path(job_id: int, profile_id: int, kind: str, legacy_f
     """Return path for tailored/enhanced resume; if legacy_fallback and new path doesn't exist, return legacy path for backwards compatibility."""
     new_path = _tailored_resume_path(job_id, profile_id, kind, _profile_data=_profile_data, _applicant_data=_applicant_data)
     if legacy_fallback:
-        legacy = f"data/resumes/{job_id}_tailored.pdf" if kind == "tailored" else f"data/resumes/{job_id}_enhanced.pdf"
+        legacy = os.path.join(config.RESUMES_DIR, f"{job_id}_tailored.pdf" if kind == "tailored" else f"{job_id}_enhanced.pdf")
         if not os.path.exists(new_path) and os.path.exists(legacy):
             return legacy
     return new_path
@@ -255,7 +256,7 @@ def _tailored_or_enhanced_path(job_id: int, profile_id: int, kind: str, legacy_f
 
 def _cover_letter_path(job_id: int) -> str:
     """Return path for job cover letter PDF."""
-    return f"data/cover_letters/{job_id}.pdf"
+    return os.path.join(config.COVER_LETTERS_DIR, f"{job_id}.pdf")
 
 
 def _render_cover_letter_cell(job_id: int, job, profile_data=None, applicant_data=None) -> None:
@@ -724,14 +725,14 @@ def render():
                             st.rerun()
                         if st.button("✨", key=f"ai_{job_id}", help="AI Tailor"):
                             openai_key = os.getenv("OPENAI_API_KEY")
-                            openai_model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+                            openai_model = config.OPENAI_MODEL
                             if not openai_key:
                                 st.error("No API Key")
                             else:
                                 with st.spinner("..."):
                                     try:
                                         client = OpenAI(api_key=openai_key)
-                                        job_desc = str(job.get("description") or "")[:2000]
+                                        job_desc = str(job.get("description") or "")[:config.JOB_DESC_TRIM_LEN]
                                         prompt = f"""Rewrite this resume to match the job requirements by ~90%. Do NOT delete URLs, contact, certs, education. Only alter Experience/Summary to align with the job. Double newlines before bullets. 1-2 pages. Return ONLY markdown.
 Job ({job['title']} at {job['company']}):
 {job_desc}
@@ -770,7 +771,7 @@ Base Resume:
                             st.rerun()
                         if st.button("🪄", key=f"fmt_{job_id}", help="Enhance"):
                             openai_key = os.getenv("OPENAI_API_KEY")
-                            openai_model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+                            openai_model = config.OPENAI_MODEL
                             if openai_key and current_text:
                                 with st.spinner("..."):
                                     try:
@@ -780,7 +781,7 @@ Base Resume:
                                         new_enh_text = _clean_llm_markdown(response.choices[0].message.content)
                                         db.update_job_profile_and_resume(job_id, job["target_profile_id"], current_text, db.JobStatus.APPROVED_NEEDS_TAILORING, enhanced_resume_text=new_enh_text, selected_resume_version="enhanced")
                                         try:
-                                            enh_pct = _compute_resume_match_pct(str(job.get("description") or "")[:2000], new_enh_text)
+                                            enh_pct = _compute_resume_match_pct(str(job.get("description") or "")[:config.JOB_DESC_TRIM_LEN], new_enh_text)
                                             db.update_job_resume_match_pct(job_id, float(enh_pct), "enhanced")
                                         except Exception:
                                             pass
