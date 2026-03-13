@@ -22,6 +22,7 @@ STEP_DELAY = config.DICE_STEP_DELAY_SEC
 DICE_EASY_APPLY = config.DICE_EASY_APPLY
 DICE_WORK_TYPE = config.DICE_WORK_TYPE
 DICE_WILLING_SPONSOR = config.DICE_WILLING_SPONSOR
+DICE_POSTED_DATE = config.DICE_POSTED_DATE  # "today" or "all"
 
 
 async def _connect_browser(p):
@@ -61,6 +62,58 @@ async def _apply_dice_filters(page):
             await asyncio.sleep(1.5)
     except Exception:
         pass
+    # Posted date: select "Today" (not "No preference") when DICE_POSTED_DATE=today
+    # Dice markup: radiogroup "Posted date" with input name="postedDateOption", value="NO_PREFERENCE"|"ONE"|"THREE"|"SEVEN".
+    # "Today" = value "ONE", label text like "Today (93)". Input is visually hidden; click the label.
+    if DICE_POSTED_DATE == "today":
+        try:
+            today_clicked = False
+            # 1) Dice-specific: label that wraps the radio with value="ONE" (Today)
+            today_label = page.locator('label:has(input[name="postedDateOption"][value="ONE"])')
+            if await today_label.count() > 0 and await today_label.first.is_visible(timeout=config.SCROLL_VIEW_TIMEOUT_MS):
+                await today_label.first.scroll_into_view_if_needed(timeout=config.SCROLL_VIEW_TIMEOUT_MS)
+                await today_label.first.click(timeout=config.CLICK_TIMEOUT_MS)
+                await asyncio.sleep(0.8)
+                print("  Applied filter: Posted date = Today")
+                today_clicked = True
+            if not today_clicked:
+                # 2) Radiogroup (aria-label contains "date the job was posted") -> radio whose name starts with "Today" (e.g. "Today (93)")
+                rg = page.get_by_role("radiogroup", name=re.compile(r"date the job was posted|Posted date", re.I))
+                if await rg.count() > 0:
+                    today_radio = rg.get_by_role("radio", name=re.compile(r"^Today\s*", re.I))
+                    if await today_radio.count() > 0 and await today_radio.first.is_visible(timeout=1000):
+                        await today_radio.first.click(timeout=config.CLICK_TIMEOUT_MS)
+                        await asyncio.sleep(0.8)
+                        print("  Applied filter: Posted date = Today")
+                        today_clicked = True
+            if not today_clicked:
+                # 3) Fallback: in Posted date section, click label whose text starts with "Today" (e.g. "Today" or "Today (93)")
+                container = page.locator("[role='radiogroup'], fieldset, section").filter(has_text=re.compile(r"Posted\s+date|Date\s+posted", re.I)).first
+                if await container.count() > 0 and await container.is_visible(timeout=config.SCROLL_VIEW_TIMEOUT_MS):
+                    lbl = container.locator("label").filter(has_text=re.compile(r"^Today\s*\(?\d*\)?$", re.I))
+                    if await lbl.count() > 0 and await lbl.first.is_visible(timeout=1000):
+                        await lbl.first.click(timeout=config.CLICK_TIMEOUT_MS)
+                        await asyncio.sleep(0.8)
+                        print("  Applied filter: Posted date = Today")
+                        today_clicked = True
+            if not today_clicked:
+                # 4) JS: find input[name="postedDateOption"][value="ONE"] and click its parent label
+                clicked = await page.evaluate("""() => {
+                    const input = document.querySelector('input[name="postedDateOption"][value="ONE"]');
+                    if (!input) return false;
+                    const label = input.closest('label');
+                    if (label) {
+                        label.click();
+                        return true;
+                    }
+                    input.click();
+                    return true;
+                }""")
+                if clicked:
+                    await asyncio.sleep(0.8)
+                    print("  Applied filter: Posted date = Today")
+        except Exception as e:
+            print(f"  Could not set Posted date = Today: {e}")
     # Easy Apply: look for label/checkbox containing "Easy Apply"
     if DICE_EASY_APPLY:
         try:

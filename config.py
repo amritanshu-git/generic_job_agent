@@ -65,6 +65,8 @@ DICE_STEP_DELAY_SEC = int(os.getenv("DICE_STEP_DELAY", "3"))
 DICE_EASY_APPLY = (os.getenv("DICE_EASY_APPLY", "yes") or "yes").strip().lower() == "yes"
 DICE_WORK_TYPE = (os.getenv("DICE_WORK_TYPE", "any") or "any").strip().lower()
 DICE_WILLING_SPONSOR = (os.getenv("DICE_WILLING_SPONSOR", "0") or "0").strip().lower() in ("1", "true", "yes")
+# Posted date: "today" = only today's jobs (clicks Today radio on Dice), "all" = no date filter
+DICE_POSTED_DATE = (os.getenv("DICE_POSTED_DATE", "today") or "today").strip().lower()
 DICE_PAGE_GOTO_TIMEOUT_MS = int(os.getenv("DICE_PAGE_GOTO_TIMEOUT_MS", "25000"))
 
 

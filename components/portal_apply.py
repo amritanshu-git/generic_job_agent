@@ -23,17 +23,19 @@ def render():
     """)
     # Job title search + dropdowns + Get Dice Jobs + Apply to Dice in one row; limit dropdown width to 200px
     st.markdown("""<style>div[data-testid="stSelectbox"] { max-width: 200px !important; }</style>""", unsafe_allow_html=True)
-    search_col, max_col, filter_col1, filter_col2, filter_col3, btn_col1, btn_col2 = st.columns([1.2, 0.5, 0.6, 0.6, 0.8, 1, 1])
+    search_col, max_col, filter_col1, filter_col2, filter_col3, filter_col4, btn_col1, btn_col2 = st.columns([1.2, 0.5, 0.5, 0.6, 0.6, 0.6, 1, 1])
     with search_col:
         dice_job_title = st.text_input("Job title", value="", key="dice_job_title", placeholder="e.g. AI engineer, Software Developer", help="Search Dice by this job title. Leave empty for default (AI engineer).")
     with max_col:
         dice_max_jobs_options = [5, 10, 50, 100, 500]
         dice_max_jobs = st.selectbox("Jobs to import", dice_max_jobs_options, index=4, key="dice_max_jobs", help="How many jobs to fetch from Dice search results")
     with filter_col1:
-        dice_easy_apply = st.selectbox("Easy Apply", ["Yes", "No"], index=0, key="dice_easy_apply", help="Filter to jobs with Easy Apply only (Yes) or all jobs (No)")
+        dice_posted_date = st.selectbox("Posted date", ["Today", "No preference"], index=0, key="dice_posted_date", help="Today = only jobs posted today. No preference = no date filter.")
     with filter_col2:
-        dice_work_type = st.selectbox("Work type", ["Any", "Remote", "Hybrid", "On-site"], index=0, key="dice_work_type", help="Filter by work arrangement: Remote, Hybrid, or On-site")
+        dice_easy_apply = st.selectbox("Easy Apply", ["Yes", "No"], index=0, key="dice_easy_apply", help="Filter to jobs with Easy Apply only (Yes) or all jobs (No)")
     with filter_col3:
+        dice_work_type = st.selectbox("Work type", ["Any", "Remote", "Hybrid", "On-site"], index=0, key="dice_work_type", help="Filter by work arrangement: Remote, Hybrid, or On-site")
+    with filter_col4:
         dice_willing_sponsor = st.checkbox("Willing to sponsor", value=False, key="dice_willing_sponsor", help="Filter to employers willing to sponsor (e.g. visa)")
     with btn_col1:
         get_dice_clicked = st.button("🎲 Get Dice Jobs", key="run_dice", type="primary", help="Open Edge, search Dice with selected filters, grab jobs to Applicator (Pending)")
@@ -47,6 +49,7 @@ def render():
             return
         env = os.environ.copy()
         env["DICE_MAX_JOBS"] = str(dice_max_jobs)
+        env["DICE_POSTED_DATE"] = "today" if (dice_posted_date == "Today") else "all"
         env["DICE_EASY_APPLY"] = "yes" if dice_easy_apply == "Yes" else "no"
         env["DICE_WORK_TYPE"] = dice_work_type.lower().replace("-", "")  # any, remote, hybrid, onsite
         env["DICE_WILLING_SPONSOR"] = "1" if dice_willing_sponsor else "0"
