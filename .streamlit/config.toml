@@ -1,0 +1,3 @@
+# Don't auto-open a browser so we can open Chrome explicitly (Edge stays free for the bot)
+[server]
+headless = true

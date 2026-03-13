@@ -1,0 +1,7 @@
+streamlit>=1.33.0
+playwright>=1.43.0
+openai>=1.15.0
+google-genai>=0.4.0
+pandas>=2.2.0
+PyMuPDF4LLM>=0.3.0
+python-dotenv>=1.0.0

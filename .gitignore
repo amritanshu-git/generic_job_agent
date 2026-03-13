@@ -1,0 +1,34 @@
+# Secrets and env
+.env
+.env.*
+!.env.example
+*.pem
+secrets/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.venv/
+
+# App data (optional: remove if you want to track)
+jobs.db
+edge_bot_user_data/
+_tmp.pdf
+tmp_*.pdf
+test_out.pdf
+# Entire data folder (resumes, submitted, cover letters, debug, etc.) — do not commit to GitHub
+data/
+
+# One-off / temp scripts (do not commit)
+tmp_*.py
+
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
